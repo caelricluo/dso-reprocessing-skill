@@ -1,6 +1,6 @@
 # Toolchain Setup & Troubleshooting Guide (macOS & Linux)
 
-This guide covers automated detection, installation, and platform caveats for all tools referenced in `SKILL.md`. Always verify what is already installed before adding packages.
+This guide covers automated detection, installation, directory hygiene, and platform caveats for all standard open tools referenced in `SKILL.md`. Always verify what is already installed before adding packages.
 
 ---
 
@@ -75,15 +75,10 @@ Never install into system Python. Use a dedicated virtual environment:
   ~/.venvs/dso/bin/pip install \
     numpy scipy astropy opencv-python Pillow tifffile scikit-image rawpy
   ```
-- **Optional GPU acceleration for `ASTRA-INV`**:
-  ```bash
-  # Apple Silicon (MPS) or CUDA GPU
-  ~/.venvs/dso/bin/pip install torch
-  ```
 
 ### 2.4 Optional Star-Separation & Denoising Tools
 - **StarNet++ v2 CLI**: Download the architecture-matched binary and configure its path in Siril preferences (recommended when available for dense starfields).
-- **Seti Astro Cosmic Clarity (`DarkStar` / `Denoise`)**: Download from the official release page and place binaries in `~/Applications` or `/usr/local/bin`. Note that all neural star-removal steps are **optional** and can be fully replaced by the 100% pure-algorithm `ASTRA-INV` engine (`references/astra-inv-methodology.md`).
+- **Seti Astro Cosmic Clarity (`DarkStar` / `Denoise`)**: Download from the official release page and place binaries in `~/Applications` or `/usr/local/bin`. When invoking external tools that use shared input/output directories, always write run-unique filenames and delete only exact files created by the current run.
 
 ### 2.5 Offline Astrometry & SPCC Catalogues
 For offline `platesolve` and Spectrophotometric Color Calibration (`SPCC`):
@@ -91,9 +86,14 @@ For offline `platesolve` and Spectrophotometric Color Calibration (`SPCC`):
 
 ---
 
-## 3. Known Platform & Library Pitfalls
+## 3. Known Platform, Hygiene & Export Pitfalls
 
-1. **OpenCV 5.x `cv2.inpaint` on `float32` arrays**: Calling `cv2.inpaint` on `float32` images can produce salt-and-pepper zipper corruption. Always implement thin 1D detector-seam bridging in pure `float64` NumPy.
-2. **Proxy environments on macOS**: If Homebrew or `pip` sits behind a local HTTP/SOCKS proxy, export `HTTP_PROXY` and `HTTPS_PROXY` in the shell before installing.
-3. **Writing 16-bit ICC-tagged TIFFs**: Always write uncompressed 16-bit RGB TIFF via `tifffile.imwrite(..., extratags=[(34675, 'B', len(icc_bytes), icc_bytes, False)])` and verify the embedded profile afterward (e.g., `sips -g profile` on macOS or `PIL.Image.open(...).info.get("icc_profile")` cross-platform).
-4. **Prohibited tools**: Do **not** run Topaz DeNoise AI or generic commercial photo AI sharpeners/denoisers on astrophotography frames — they hallucinate scaly leather patterns and worms on walking noise and dense faint starfields.
+1. **Safe Directory Hygiene**: Never recursively wipe shared external application folders (e.g., shared StarNet++/Cosmic Clarity/Siril working directories). Always create isolated per-run temporary folders or run-unique filenames and unlink ONLY the exact paths created by that run.
+2. **FITS vs. Display-Order Vertical Orientation**: FITS uses bottom-up row indexing whereas TIFF/PNG/JPEG use top-down indexing. When loading full-frame auxiliary stacks (`Half A/B`, `Early/Late`), flip FITS vertically (`[::-1, :]`) *before* applying display-order crop bounds, and assert multi-patch correlation `r > 0.85` and subpixel shift `< 0.5 px` before any split-half calculation.
+3. **OpenCV 5.x `cv2.inpaint` on `float32` arrays**: Calling `cv2.inpaint` on `float32` images can produce salt-and-pepper zipper corruption. Always implement thin 1D detector-seam bridging in pure `float64` NumPy.
+4. **Proxy environments on macOS**: If Homebrew or `pip` sits behind a local HTTP/SOCKS proxy, export `HTTP_PROXY` and `HTTPS_PROXY` in the shell before installing.
+5. **Standards-Compliant Bit-Exact 16-Bit TIFF & PNG Exports**:
+   - Write uncompressed 16-bit RGB TIFF via `tifffile.imwrite(..., extratags=[(34675, 'B', len(icc_bytes), icc_bytes, False)])` using a modern `sRGB IEC61966-2.1` profile (`PIL.ImageCms.createProfile("sRGB")`).
+   - Write lossless 16-bit RGB PNG with **standard 64 KiB-chunked `IDAT` payloads** and the same modern `sRGB` ICC profile (avoids oversized single-chunk `IDAT` and legacy profile `iCCP` warnings).
+   - Programmatically assert: (a) `np.array_equal(png_u16, tiff_u16)` is `True`, (b) reloading with OpenCV/`libpng` emits **zero stderr warnings**, (c) ICC profile is present (`sips -g profile` or `PIL.Image.open(...).info.get("icc_profile")`), and (d) 16-bit clipping (`0` / `65535`) is measured directly from the saved native `uint16` TIFF.
+6. **Prohibited tools**: Do **not** run Topaz DeNoise AI or generic commercial photo AI sharpeners/denoisers on astrophotography frames — they hallucinate scaly leather patterns and worms on walking noise and dense faint starfields.
